@@ -51,48 +51,74 @@ func DiffTable(ctx context.Context, fromTable, toTable schema.TableInfoInterface
 		if toTable == nil {
 			return nil
 		}
-
 		return sql.NewDropTable().Table(toTable.Name())
 	}
-
 	if toTable == nil {
-		op := sql.NewTable().Table(fromTable.Name()).Engine(fromTable.Engine()).Charset(fromTable.Charset()).Collate(fromTable.Collation()).Comment(fromTable.Comment())
-		for _, column := range fromTable.Fields() {
-			c := op.AddColumn(column.Name(), column.Type(), column.Length(), column.Scale()).Comment(column.Comment())
-			if column.AutoIncrement() {
-				c.AutoIncrement()
-			}
-			if column.HasDefault() {
-				c.Default(column.Default())
-			}
-			if column.Nullable() {
-				c.Nullable()
-			}
-		}
-
-		for _, index := range fromTable.Indexes() {
-			if index.Type() == ksql.Index_Type_Primary {
-				op.AddPrimary(index.Columns()[0])
-				continue
-			} else if index.Type() == ksql.Index_Type_Unique {
-				op.AddUnique(index.Name(), index.Columns()...)
-				continue
-			} else if index.Type() == ksql.Index_Type_Foreign {
-				op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...).Foreign()
-				continue
-			}
-
-			op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...)
-		}
-
-		return op
+		return buildCreateTable(fromTable)
 	}
-
 	if !fromTable.HasChanged(toTable) {
 		return nil
 	}
+	return buildAlterTable(fromTable, toTable)
+}
 
+func buildCreateTable(fromTable schema.TableInfoInterface) ksql.SqlInterface {
+	op := sql.NewTable().Table(fromTable.Name()).Engine(fromTable.Engine()).
+		Charset(fromTable.Charset()).Collate(fromTable.Collation()).Comment(fromTable.Comment())
+	for _, column := range fromTable.Fields() {
+		c := op.AddColumn(column.Name(), column.Type(), column.Length(), column.Scale()).Comment(column.Comment())
+		applyColumnOptions(c, column)
+	}
+	for _, index := range fromTable.Indexes() {
+		addCreateIndex(op, index)
+	}
+	return op
+}
+
+func applyColumnOptions(c ksql.ColumnInterface, column schema.ColumnInfoInterface) {
+	if column.AutoIncrement() {
+		c.AutoIncrement()
+	}
+	if column.HasDefault() {
+		c.Default(column.Default())
+	}
+	if column.Nullable() {
+		c.Nullable()
+		return
+	}
+	c.NotNullable()
+}
+
+func addCreateIndex(op ksql.CreateTableInterface, index schema.IndexInfoInterface) {
+	switch index.Type() {
+	case ksql.Index_Type_Primary:
+		op.AddIndex("").Primary().Columns(index.Columns()...)
+	case ksql.Index_Type_Unique:
+		op.AddUnique(index.Name(), index.Columns()...)
+	case ksql.Index_Type_Foreign:
+		op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...).Foreign()
+	default:
+		op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...)
+	}
+}
+
+func buildAlterTable(fromTable, toTable schema.TableInfoInterface) ksql.SqlInterface {
 	op := sql.NewAlter().Table(toTable.Name())
+	applyTableOptions(op, fromTable, toTable)
+	changes := fromTable.CheckChanges(toTable)
+	if changes == nil {
+		return op
+	}
+	if changes.Index() != nil {
+		applyAlterIndexes(op, changes.Index())
+	}
+	if changes.Column() != nil {
+		applyAlterColumns(op, changes.Column())
+	}
+	return op
+}
+
+func applyTableOptions(op ksql.AlterInterface, fromTable, toTable schema.TableInfoInterface) {
 	if fromTable.Engine() != toTable.Engine() {
 		op.Engine(fromTable.Engine())
 	}
@@ -105,65 +131,43 @@ func DiffTable(ctx context.Context, fromTable, toTable schema.TableInfoInterface
 	if fromTable.Comment() != toTable.Comment() {
 		op.Comment(fromTable.Comment())
 	}
+}
 
-	changes := fromTable.CheckChanges(toTable)
-	if changes == nil {
-		return op
+func applyAlterIndexes(op ksql.AlterInterface, changes schema.IndexChangedInterface) {
+	for _, index := range changes.Adds() {
+		addAlterIndex(op, index)
 	}
-
-	if changes.Index() != nil {
-		for _, index := range changes.Index().Adds() {
-			if index.Type() == ksql.Index_Type_Primary {
-				op.AddPrimary(index.Columns()[0])
-				continue
-			} else if index.Type() == ksql.Index_Type_Unique {
-				op.AddUnique(index.Name(), index.Columns()...)
-				continue
-			} else if index.Type() == ksql.Index_Type_Foreign {
-				op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...).Foreign()
-				continue
-			}
-
-			op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...)
-		}
-
-		for _, index := range changes.Index().Deletes() {
-			op.DropIndex(index.Name())
-		}
+	for _, index := range changes.Deletes() {
+		op.DropIndex(index.Name())
 	}
+}
 
-	if changes.Column() != nil {
-		for _, column := range changes.Column().Adds() {
-			c := op.AddColumn(column.Name(), column.Type(), column.Length(), column.Scale()).Comment(column.Comment())
-			if column.AutoIncrement() {
-				c.AutoIncrement()
-			}
-			if column.HasDefault() {
-				c.Default(column.Default())
-			}
-			if column.Nullable() {
-				c.Nullable()
-			}
-		}
-		for _, change := range changes.Column().Changes() {
-			column := change.New()
-			c := op.ChangeColumn(change.Old().Name()).New(column.Name(), column.Type(), column.Length(), column.Scale()).Comment(column.Comment())
-			if column.AutoIncrement() {
-				c.AutoIncrement()
-			}
-			if column.HasDefault() {
-				c.Default(column.Default())
-			}
-			if column.Nullable() {
-				c.Nullable()
-			}
-		}
-		for _, del := range changes.Column().Deletes() {
-			op.DropColumn(del.Name())
-		}
+func addAlterIndex(op ksql.AlterInterface, index schema.IndexInfoInterface) {
+	switch index.Type() {
+	case ksql.Index_Type_Primary:
+		op.AddPrimary(index.Columns()...)
+	case ksql.Index_Type_Unique:
+		op.AddUnique(index.Name(), index.Columns()...)
+	case ksql.Index_Type_Foreign:
+		op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...).Foreign()
+	default:
+		op.AddIndex(index.Name()).Type(index.Type()).Columns(index.Columns()...)
 	}
+}
 
-	return op
+func applyAlterColumns(op ksql.AlterInterface, changes schema.ColumnChangedInterface) {
+	for _, column := range changes.Adds() {
+		c := op.AddColumn(column.Name(), column.Type(), column.Length(), column.Scale()).Comment(column.Comment())
+		applyColumnOptions(c, column)
+	}
+	for _, change := range changes.Changes() {
+		column := change.New()
+		c := op.ChangeColumn(change.Old().Name()).New(column.Name(), column.Type(), column.Length(), column.Scale()).Comment(column.Comment())
+		applyColumnOptions(c, column)
+	}
+	for _, del := range changes.Deletes() {
+		op.DropColumnIfExists(del.Name())
+	}
 }
 
 func Tables(ctx context.Context, conn ksql.ConnectionInterface, dbname string) ([]schema.TableInfoInterface, error) {

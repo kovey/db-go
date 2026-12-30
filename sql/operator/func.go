@@ -4,8 +4,13 @@ import "strings"
 
 func Quote(name string, builder *strings.Builder) {
 	builder.WriteString("'")
-	builder.WriteString(name)
+	builder.WriteString(escapeQuote(name))
 	builder.WriteString("'")
+}
+
+func escapeQuote(name string) string {
+	name = strings.ReplaceAll(name, `\`, `\\`)
+	return strings.ReplaceAll(name, `'`, `''`)
 }
 
 func Backtick(name string, builder *strings.Builder) {
@@ -15,7 +20,7 @@ func Backtick(name string, builder *strings.Builder) {
 	}
 
 	builder.WriteString("`")
-	builder.WriteString(name)
+	builder.WriteString(strings.ReplaceAll(name, "`", "``"))
 	builder.WriteString("`")
 }
 
@@ -25,16 +30,15 @@ func Column(column string, builder *strings.Builder) {
 		return
 	}
 
-	var table = ""
 	if strings.Contains(column, ".") {
 		info := strings.Split(column, ".")
-		table = info[0]
-		column = info[1]
-	}
-
-	if table != "" {
-		Backtick(table, builder)
-		builder.WriteString(".")
+		for i, part := range info {
+			if i > 0 {
+				builder.WriteString(".")
+			}
+			Backtick(part, builder)
+		}
+		return
 	}
 
 	Backtick(column, builder)

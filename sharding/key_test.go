@@ -26,7 +26,7 @@ func TestKey(t *testing.T) {
 	assert.Equal(t, 1, node(uint16(1), total))
 	assert.Equal(t, 1, node(uint32(1), total))
 	assert.Equal(t, 1, node(uint64(1), total))
-	assert.Equal(t, 1, node("ABCDEFGHIJKL!@##@$@#$@#^&*", total))
-	assert.Equal(t, 8, node(&test_key{name: "adlsjdflsflsdjflsf80980380!@#@!#!"}, total))
+	assert.Equal(t, 0, node("ABCDEFGHIJKL!@##@$@#$@#^&*", total))
+	assert.Equal(t, 1, node(&test_key{name: "adlsjdflsflsdjflsf80980380!@#@!#!"}, total))
 	assert.Equal(t, 0, node(newTestModel(), total))
 }

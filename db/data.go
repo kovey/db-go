@@ -1,10 +1,9 @@
 package db
 
 import (
-	"database/sql"
-	"time"
-
 	ksql "github.com/kovey/db-go/v3"
+	"reflect"
+	"time"
 )
 
 type Data struct {
@@ -29,92 +28,60 @@ func (d *Data) _set(key string, val any) {
 	d.data[key] = val
 }
 
-func (d *Data) Set(key string, val any) *Data {
-	if _, ok := d.data[key]; !ok {
-		d.keys = append(d.keys, key)
+func derefValue(val any) any {
+	if val == nil {
+		return nil
 	}
+	v := reflect.ValueOf(val)
+	for v.IsValid() && v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return nil
+	}
+	return snapshotValue(v).Interface()
+}
 
-	switch tmp := val.(type) {
-	case *string:
-		d.data[key] = *tmp
-	case **string:
-		d.data[key] = *tmp
-	case *int:
-		d.data[key] = *tmp
-	case **int:
-		d.data[key] = *tmp
-	case *int8:
-		d.data[key] = *tmp
-	case **int8:
-		d.data[key] = *tmp
-	case *int16:
-		d.data[key] = *tmp
-	case **int16:
-		d.data[key] = *tmp
-	case *int32:
-		d.data[key] = *tmp
-	case **int32:
-		d.data[key] = *tmp
-	case *int64:
-		d.data[key] = *tmp
-	case **int64:
-		d.data[key] = *tmp
-	case *uint:
-		d.data[key] = *tmp
-	case **uint:
-		d.data[key] = *tmp
-	case *uint8:
-		d.data[key] = *tmp
-	case **uint8:
-		d.data[key] = *tmp
-	case *uint16:
-		d.data[key] = *tmp
-	case **uint16:
-		d.data[key] = *tmp
-	case *uint32:
-		d.data[key] = *tmp
-	case **uint32:
-		d.data[key] = *tmp
-	case *uint64:
-		d.data[key] = *tmp
-	case **uint64:
-		d.data[key] = *tmp
-	case *bool:
-		d.data[key] = *tmp
-	case **bool:
-		d.data[key] = *tmp
-	case *float32:
-		d.data[key] = *tmp
-	case **float32:
-		d.data[key] = *tmp
-	case *float64:
-		d.data[key] = *tmp
-	case **float64:
-		d.data[key] = *tmp
-	case *time.Time:
-		d.data[key] = *tmp
-	case **time.Time:
-		d.data[key] = *tmp
-	case *sql.NullBool:
-		d.data[key] = *tmp
-	case *sql.NullByte:
-		d.data[key] = *tmp
-	case *sql.NullFloat64:
-		d.data[key] = *tmp
-	case *sql.NullInt16:
-		d.data[key] = *tmp
-	case *sql.NullInt32:
-		d.data[key] = *tmp
-	case *sql.NullInt64:
-		d.data[key] = *tmp
-	case *sql.NullString:
-		d.data[key] = *tmp
-	case *sql.NullTime:
-		d.data[key] = *tmp
+func snapshotValue(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		cp := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		reflect.Copy(cp, v)
+		return cp
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		cp := reflect.MakeMapWithSize(v.Type(), v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			cp.SetMapIndex(iter.Key(), iter.Value())
+		}
+		return cp
 	default:
-		d.data[key] = val
+		return v
 	}
+}
 
+func valuesEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if ta, ok := a.(time.Time); ok {
+		tb, ok := b.(time.Time)
+		return ok && ta.Equal(tb)
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func (d *Data) Set(key string, val any) *Data {
+	d._set(key, derefValue(val))
 	return d
 }
 
@@ -138,238 +105,7 @@ func (d *Data) Changed(key string, val any) bool {
 		return true
 	}
 
-	switch tmp := val.(type) {
-	case **string:
-		v, ok := old.(*string)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **int:
-		v, ok := old.(*int)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **int8:
-		v, ok := old.(*int8)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **int16:
-		v, ok := old.(*int16)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **int32:
-		v, ok := old.(*int32)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **int64:
-		v, ok := old.(*int64)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **uint:
-		v, ok := old.(*uint)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **uint8:
-		v, ok := old.(*uint8)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **uint16:
-		v, ok := old.(*uint16)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **uint32:
-		v, ok := old.(*uint32)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **uint64:
-		v, ok := old.(*uint64)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **bool:
-		v, ok := old.(*bool)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **float32:
-		v, ok := old.(*float32)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **float64:
-		v, ok := old.(*float64)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case **time.Time:
-		v, ok := old.(*time.Time)
-		if !ok {
-			return true
-		}
-		return !v.Equal(**tmp)
-	case *string:
-		v, ok := old.(string)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *int:
-		v, ok := old.(int)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *int8:
-		v, ok := old.(int8)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *int16:
-		v, ok := old.(int16)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *int32:
-		v, ok := old.(int32)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *int64:
-		v, ok := old.(int64)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *uint:
-		v, ok := old.(uint)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *uint8:
-		v, ok := old.(uint8)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *uint16:
-		v, ok := old.(uint16)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *uint32:
-		v, ok := old.(uint32)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *uint64:
-		v, ok := old.(uint64)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *bool:
-		v, ok := old.(bool)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *float32:
-		v, ok := old.(float32)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *float64:
-		v, ok := old.(float64)
-		if !ok {
-			return true
-		}
-		return v != *tmp
-	case *time.Time:
-		v, ok := old.(time.Time)
-		if !ok {
-			return true
-		}
-		return !v.Equal(*tmp)
-	case *sql.NullBool:
-		v, ok := old.(sql.NullBool)
-		if !ok {
-			return true
-		}
-		return v.Bool != tmp.Bool
-	case *sql.NullByte:
-		v, ok := old.(sql.NullByte)
-		if !ok {
-			return true
-		}
-		return v.Byte != tmp.Byte
-	case *sql.NullFloat64:
-		v, ok := old.(sql.NullFloat64)
-		if !ok {
-			return true
-		}
-		return v.Float64 != tmp.Float64
-	case *sql.NullInt16:
-		v, ok := old.(sql.NullInt16)
-		if !ok {
-			return true
-		}
-		return v.Int16 != tmp.Int16
-	case *sql.NullInt32:
-		v, ok := old.(sql.NullInt32)
-		if !ok {
-			return true
-		}
-		return v.Int32 != tmp.Int32
-	case *sql.NullInt64:
-		v, ok := old.(sql.NullInt64)
-		if !ok {
-			return true
-		}
-		return v.Int64 != tmp.Int64
-	case *sql.NullString:
-		v, ok := old.(sql.NullString)
-		if !ok {
-			return true
-		}
-		return v.String != tmp.String
-	case *sql.NullTime:
-		v, ok := old.(sql.NullTime)
-		if !ok {
-			return true
-		}
-		return !v.Time.Equal(tmp.Time)
-	default:
-		return old != val
-	}
+	return !valuesEqual(old, derefValue(val))
 }
 
 func (d *Data) Empty() bool {
@@ -423,7 +159,7 @@ func (m *Map[K, T]) Has(key K) bool {
 }
 
 func (m *Map[K, T]) GetBy(seq int) T {
-	if seq >= len(m.keys) {
+	if seq < 0 || seq >= len(m.keys) {
 		var val T
 		return val
 	}
@@ -439,24 +175,4 @@ type PageInfo[T ksql.RowInterface] struct {
 
 func NewPageInfo[T ksql.RowInterface](list []T) *PageInfo[T] {
 	return &PageInfo[T]{list: list}
-}
-
-func (p *PageInfo[T]) List() []T {
-	return p.list
-}
-
-func (p *PageInfo[T]) TotalPage() uint64 {
-	return p.totalPage
-}
-
-func (p *PageInfo[T]) TotalCount() uint64 {
-	return p.totalCount
-}
-
-func (p *PageInfo[T]) Set(total, pageSize uint64) {
-	p.totalCount = total
-	p.totalPage = p.totalCount / uint64(pageSize)
-	if p.totalCount%uint64(pageSize) != 0 {
-		p.totalPage++
-	}
 }

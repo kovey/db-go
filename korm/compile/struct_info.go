@@ -39,18 +39,26 @@ func getColumns(stInfo *_structInfo) []*_column {
 	}
 
 	for _, field := range st.Fields.List {
-		if len(field.Names) == 0 || field.Tag == nil {
-			if star, ok := field.Type.(*ast.StarExpr); ok {
-				if sel, ok := star.X.(*ast.SelectorExpr); ok {
-					stInfo.hasModel = sel.Sel.Name == struct_model
-				}
-			}
+		if len(field.Names) > 0 && field.Tag != nil {
+			columns = append(columns, &_column{name: field.Names[0].Name, tag: getTag(field.Tag.Value)})
 			continue
 		}
 
-		columns = append(columns, &_column{name: field.Names[0].Name, tag: getTag(field.Tag.Value)})
+		markModelField(stInfo, field.Type)
 	}
 	return columns
+}
+
+func markModelField(stInfo *_structInfo, expr ast.Expr) {
+	star, ok := expr.(*ast.StarExpr)
+	if !ok {
+		return
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	stInfo.hasModel = sel.Sel.Name == struct_model
 }
 
 type _funcInfo struct {
@@ -154,7 +162,16 @@ func (s *_structInfo) replace() error {
 	if err := s.initColumns(getColumns(s)); err != nil {
 		return err
 	}
+	s.replaceFns()
+	if !s.hasGen {
+		return nil
+	}
+	s.fill()
+	s.attachImports()
+	return nil
+}
 
+func (s *_structInfo) replaceFns() {
 	for _, fn := range s.fns {
 		if !fn.hasGen {
 			continue
@@ -163,40 +180,38 @@ func (s *_structInfo) replace() error {
 		fn.replace(s.tplFuncs[fn.fn.Name.Name])
 		s.hasChanged = true
 	}
+}
 
-	if !s.hasGen {
-		return nil
+func (s *_structInfo) attachImports() {
+	if !s.hasChanged {
+		return
 	}
+	ims := s.file.Decls[0].(*ast.GenDecl)
+	for _, im := range s.imports {
+		if s.hasImport(im.Path.Value) || !s.wantImport(im.Path.Value) {
+			continue
+		}
+		ims.Specs = append(ims.Specs, im)
+	}
+}
 
-	s.fill()
-	if s.hasChanged {
-		ims := s.file.Decls[0].(*ast.GenDecl)
-		for _, im := range s.imports {
-			has := false
-			for _, imm := range s.file.Imports {
-				if im.Path.Value == imm.Path.Value {
-					has = true
-					break
-				}
-			}
-			if has {
-				continue
-			}
-
-			if s.hasContext && im.Path.Value == import_context {
-				ims.Specs = append(ims.Specs, im)
-			}
-
-			if s.hasModel && im.Path.Value == import_model {
-				ims.Specs = append(ims.Specs, im)
-			}
-
-			if s.hasKsql && im.Path.Value == import_ksql {
-				ims.Specs = append(ims.Specs, im)
-			}
+func (s *_structInfo) hasImport(path string) bool {
+	for _, imm := range s.file.Imports {
+		if path == imm.Path.Value {
+			return true
 		}
 	}
-	return nil
+	return false
+}
+
+func (s *_structInfo) wantImport(path string) bool {
+	if s.hasContext && path == import_context {
+		return true
+	}
+	if s.hasModel && path == import_model {
+		return true
+	}
+	return s.hasKsql && path == import_ksql
 }
 
 type _structInfos struct {

@@ -3,6 +3,7 @@ package sharding
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -74,21 +75,36 @@ func (t *TxErr) AppendCommit(key any, commit error) *TxErr {
 }
 
 func (t *TxErr) Begin() error {
-	return fmt.Errorf(strings.Join(t.begins, ";"))
+	if len(t.begins) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(t.begins, ";"))
 }
 
 func (t *TxErr) Call() error {
-	return fmt.Errorf(strings.Join(t.calls, ";"))
+	if len(t.calls) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(t.calls, ";"))
 }
 
 func (t *TxErr) Rollback() error {
-	return fmt.Errorf(strings.Join(t.rollbacks, ";"))
+	if len(t.rollbacks) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(t.rollbacks, ";"))
 }
 
 func (t *TxErr) Commit() error {
-	return fmt.Errorf(strings.Join(t.commits, ";"))
+	if len(t.commits) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(t.commits, ";"))
 }
 
 func (t *TxErr) Error() string {
-	return fmt.Sprintf("begin: %s, calls: %s, rollback: %s, commit: %s", t.Begin(), t.Call(), t.Rollback(), t.Commit())
+	if t == nil {
+		return ""
+	}
+	return fmt.Sprintf("begin: %v, calls: %v, rollback: %v, commit: %v", t.Begin(), t.Call(), t.Rollback(), t.Commit())
 }

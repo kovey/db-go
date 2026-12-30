@@ -2,8 +2,8 @@ package orm
 
 import (
 	"go/format"
-	"html/template"
 	"strings"
+	"text/template"
 )
 
 const (
@@ -103,9 +103,18 @@ type modelTpl struct {
 	Sql         string
 }
 
+func (m *modelTpl) addImport(imp string) {
+	for _, item := range m.Imports {
+		if item == imp {
+			return
+		}
+	}
+	m.Imports = append(m.Imports, imp)
+}
+
 func (m *modelTpl) Parse() ([]byte, error) {
-	t := template.Must(template.New("main_tpl").Funcs(template.FuncMap{"safe": func(tag string) template.HTML {
-		return template.HTML(tag)
+	t := template.Must(template.New("main_tpl").Funcs(template.FuncMap{"safe": func(tag string) string {
+		return tag
 	}}).Parse(tpl_model))
 	builder := strings.Builder{}
 	if err := t.Execute(&builder, m); err != nil {

@@ -3,8 +3,8 @@ package logger
 import (
 	"encoding/binary"
 	"fmt"
-	"math/rand"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,7 +20,7 @@ var bitmap = map[byte]byte{
 	'1': 23, '2': 24, '3': 25, '4': 26, '5': 27, '6': 28, '7': 29, '8': 30, '9': 31,
 }
 
-var r = rand.New(rand.NewSource(time.Now().UnixNano()))
+var spanSeq atomic.Uint64
 
 func _decode(data []byte) []byte {
 	var num uint32
@@ -89,6 +89,6 @@ func SpanId() string {
 	var builder strings.Builder
 	builder.Write(Encode(time.Now().UnixNano()))
 	builder.WriteByte('-')
-	builder.Write(Encode(r.Int63()))
+	builder.Write(Encode(int64(spanSeq.Add(1))))
 	return builder.String()
 }

@@ -51,6 +51,14 @@ func (d *DeleteMulti) _name(builder *strings.Builder) {
 
 func (d *DeleteMulti) _reference(builder *strings.Builder) {
 	builder.WriteString(" FROM")
+	if len(d.tables) > 0 {
+		builder.WriteString(" ")
+		operator.Column(d.tables[0].table, builder)
+		if d.tables[0].as != "" {
+			builder.WriteString(" AS")
+			operator.BuildColumnString(d.tables[0].as, builder)
+		}
+	}
 	for _, join := range d.joins {
 		builder.WriteString(" ")
 		join.Build(builder)
@@ -59,7 +67,7 @@ func (d *DeleteMulti) _reference(builder *strings.Builder) {
 }
 
 func (d *DeleteMulti) _where(builder *strings.Builder) {
-	if d.where == nil {
+	if d.where == nil || d.where.Empty() {
 		return
 	}
 

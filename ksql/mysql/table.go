@@ -171,6 +171,11 @@ func (t *Table) CheckChanges(other schema.TableInfoInterface) schema.ChangedInte
 			changed.column.changes = append(changed.column.changes, &ColumnMetaChanged{o: old, n: column})
 		}
 	}
+	for _, column := range other.Fields() {
+		if !t.HasColumn(column) {
+			changed.column.deletes = append(changed.column.deletes, column)
+		}
+	}
 
 	t.indexes.Range(func(key string, val schema.IndexInfoInterface) {
 		if !other.HasIndex(val) {

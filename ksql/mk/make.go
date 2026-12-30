@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,7 +16,6 @@ import (
 	"github.com/kovey/db-go/ksql/mk/template"
 	v "github.com/kovey/db-go/ksql/version"
 	"github.com/kovey/db-go/v3/db"
-	"github.com/kovey/debug-go/debug"
 )
 
 var Err_Version_Exists = errors.New("Version Exists")
@@ -66,39 +67,28 @@ func Make(name, version, directory, dsn, driverName string) error {
 }
 
 func getFullPackage(directory string) string {
-	dirInfo := strings.Split(directory, dir.Sep())
-	directory += dir.Sep() + ".."
-	sub := 1
-	prefix := dirInfo[len(dirInfo)-sub]
-	for {
-		files, err := os.ReadDir(directory)
-		if err != nil {
-			debug.Erro("read dir[%s] error: %s", directory, err)
-			break
-		}
-
-		for _, file := range files {
-			if file.IsDir() {
-				continue
-			}
-
-			if file.Name() != "go.mod" {
-				continue
-			}
-
-			pack := readFirst(directory + dir.Sep() + file.Name())
-			if prefix == "" {
-				return pack
-			}
-
-			return pack + dir.Sep() + prefix
-		}
-
-		sub++
-		directory += dir.Sep() + ".."
-		prefix = dirInfo[len(dirInfo)-sub] + dir.Sep() + prefix
+	abs, err := filepath.Abs(directory)
+	if err != nil {
+		return ""
 	}
 
+	var parts []string
+	cur := abs
+	for {
+		pack := readFirst(filepath.Join(cur, "go.mod"))
+		if pack != "" {
+			if len(parts) == 0 {
+				return pack
+			}
+			return pack + "/" + strings.Join(parts, "/")
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		parts = append([]string{filepath.Base(cur)}, parts...)
+		cur = parent
+	}
 	return ""
 }
 
@@ -142,6 +132,7 @@ func getTemplate(path, version, fullPackage string) *template.MainTpl {
 
 		tmp.Migrates = append(tmp.Migrates, name)
 	}
+	sort.Strings(tmp.Migrates)
 
 	return tmp
 }

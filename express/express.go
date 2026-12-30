@@ -19,62 +19,49 @@ func NewStatement(raw string, binds []any) *Statement {
 }
 
 func (s *Statement) parse() {
-	count := len(s.raw)
-	if count < 4 {
+	raw := strings.TrimSpace(s.raw)
+	if raw == "" {
+		s.typ = ksql.Sql_Type_Query
 		return
 	}
-	first := ksql.SqlType(strings.ToUpper(s.raw[:4]))
-	if first == ksql.Sql_Type_Drop {
+
+	upper := strings.ToUpper(raw)
+	token := upper
+	if idx := strings.IndexAny(upper, " \t\r\n("); idx >= 0 {
+		token = upper[:idx]
+	}
+
+	switch token {
+	case "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH", "VALUES":
+		s.typ = ksql.Sql_Type_Query
+	case "INSERT":
+		s.typ = ksql.Sql_Type_Insert
+	case "UPDATE":
+		s.typ = ksql.Sql_Type_Update
+	case "DELETE":
+		s.typ = ksql.Sql_Type_Delete
+	case "DROP":
 		s.typ = ksql.Sql_Type_Drop
-		return
-	}
-
-	if count < 5 {
-		return
-	}
-	first = ksql.SqlType(strings.ToUpper(s.raw[:5]))
-	switch first {
-	case ksql.Sql_Type_Alter, ksql.Sql_Type_Query:
-		s.typ = first
-		return
-	}
-
-	if count < 6 {
-		return
-	}
-
-	first = ksql.SqlType(strings.ToUpper(s.raw[:6]))
-	switch first {
-	case ksql.Sql_Type_Insert, ksql.Sql_Type_Update, ksql.Sql_Type_Delete, ksql.Sql_Type_Create:
-		s.typ = first
-	}
-
-	if count < 7 {
-		return
-	}
-	first = ksql.SqlType(strings.ToUpper(s.raw[:7]))
-	switch first {
-	case ksql.Sql_Type_Release:
-		s.typ = first
-	}
-
-	if count < 8 {
-		return
-	}
-	first = ksql.SqlType(strings.ToUpper(s.raw[:8]))
-	switch first {
-	case ksql.Sql_Type_Rollback:
-		s.typ = first
-	}
-
-	if count < 9 {
-		return
-	}
-
-	first = ksql.SqlType(strings.ToUpper(s.raw[:9]))
-	switch first {
-	case ksql.Sql_Type_Save_Point:
-		s.typ = first
+	case "ALTER":
+		s.typ = ksql.Sql_Type_Alter
+	case "CREATE":
+		s.typ = ksql.Sql_Type_Create
+	case "SAVEPOINT":
+		s.typ = ksql.Sql_Type_Save_Point
+	case "RELEASE":
+		s.typ = ksql.Sql_Type_Release
+	case "ROLLBACK":
+		s.typ = ksql.Sql_Type_Rollback
+	case "REPLACE":
+		s.typ = ksql.Sql_Type_Replace
+	case "TRUNCATE":
+		s.typ = ksql.Sql_Type_Truncate
+	case "SET":
+		s.typ = ksql.Sql_Type_Set
+	case "CALL":
+		s.typ = ksql.Sql_Type_Call
+	default:
+		s.typ = ksql.Sql_Type_Other
 	}
 }
 

@@ -145,6 +145,8 @@ func TestModelRows(t *testing.T) {
 	assert.Equal(t, int64(2), tm1.UserId)
 	assert.Equal(t, 18, tm1.Age)
 	assert.Equal(t, "kovey", tm1.Name)
+	assert.Equal(t, 2, tm1.Key())
+	assert.Equal(t, "user_0", tm1.Table())
 	err = Rows(1, &tm2s).Where("id", ksql.Eq, 1).All(context.Background())
 	assert.Nil(t, err)
 	tm2 = tm2s[0]
@@ -152,6 +154,8 @@ func TestModelRows(t *testing.T) {
 	assert.Equal(t, int64(1), tm2.UserId)
 	assert.Equal(t, 19, tm2.Age)
 	assert.Equal(t, "kovey1", tm2.Name)
+	assert.Equal(t, 1, tm2.Key())
+	assert.Equal(t, "user_1", tm2.Table())
 	assert.Nil(t, mock1.ExpectationsWereMet())
 	assert.Nil(t, mock2.ExpectationsWereMet())
 }

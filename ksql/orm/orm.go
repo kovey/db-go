@@ -20,36 +20,13 @@ func create(ctx context.Context, conn ksql.ConnectionInterface, table schema.Tab
 	debug.Info("create table[%s] begin...", table.Name())
 	defer debug.Info("create table[%s] end.", table.Name())
 	ddlSql, err := db.ShowDDLBy(ctx, conn, table.Name())
-	tpl := &modelTpl{Package: packageName, Table: table.Name(), Comment: table.Comment(), CreateTime: time.Now().Format(time.DateTime), Version: version.Version(), Sql: ddlSql}
-	tpl.ModelTag = tag("-")
-	name := formatName(table.Name())
-	tpl.Name = name
-	tpl.DbName = dbname
-	var columns []string
-	var values []string
-	for _, column := range table.Fields() {
-		f := field{Name: formatName(column.Name()), Comment: column.Comment(), Type: getType(column.Type()), Tag: tag(column.Name())}
-		f.CanNull = column.Nullable()
-		tpl.Fields = append(tpl.Fields, f)
-		tpl.Consts = append(tpl.Consts, constInfo{Table: tpl.Name, Name: column.Name(), Column: f.Name, Comment: f.Comment})
-		if f.Type == "time.Time" {
-			tpl.Imports = append(tpl.Imports, "time")
-		}
-		if column.Key() == "PRI" {
-			tpl.PrimaryId = fmt.Sprintf("Table_%s_%s", tpl.Name, f.Name)
-			if f.Type == "string" {
-				tpl.PrimaryType = "Type_Str"
-			} else {
-				tpl.PrimaryType = "Type_Int"
-			}
-		}
-
-		columns = append(columns, fmt.Sprintf("Table_%s_%s", tpl.Name, f.Name))
-		values = append(values, "&self."+formatName(column.Name()))
+	if err != nil {
+		return err
 	}
-
-	tpl.Columns = strings.Join(columns, ",")
-	tpl.Values = strings.Join(values, ",")
+	tpl, err := buildModelTpl(table, packageName, dbname, ddlSql)
+	if err != nil {
+		return err
+	}
 	res, err := tpl.Parse()
 	if err != nil {
 		return err
@@ -61,6 +38,51 @@ func create(ctx context.Context, conn ksql.ConnectionInterface, table schema.Tab
 
 	debug.Info("create table[%s] success.", table.Name())
 	return nil
+}
+
+func buildModelTpl(table schema.TableInfoInterface, packageName, dbname, ddlSql string) (*modelTpl, error) {
+	tpl := &modelTpl{Package: packageName, Table: table.Name(), Comment: table.Comment(), CreateTime: time.Now().Format(time.DateTime), Version: version.Version(), Sql: ddlSql}
+	tpl.ModelTag = tag("-")
+	name := formatName(table.Name())
+	tpl.Name = name
+	tpl.DbName = dbname
+	var columns []string
+	var values []string
+	primaryFound := false
+	for _, column := range table.Fields() {
+		f := field{Name: formatName(column.Name()), Comment: column.Comment(), Type: getType(column.Type()), Tag: tag(column.Name())}
+		f.CanNull = column.Nullable()
+		tpl.Fields = append(tpl.Fields, f)
+		tpl.Consts = append(tpl.Consts, constInfo{Table: tpl.Name, Name: column.Name(), Column: f.Name, Comment: f.Comment})
+		if f.Type == "time.Time" {
+			tpl.addImport("time")
+		}
+		if column.Key() == "PRI" {
+			if !primaryFound {
+				primaryFound = true
+				setPrimaryField(tpl, f)
+			}
+		}
+
+		columns = append(columns, fmt.Sprintf("Table_%s_%s", tpl.Name, f.Name))
+		values = append(values, "&self."+formatName(column.Name()))
+	}
+	if !primaryFound {
+		return nil, fmt.Errorf("table %s has no primary key", table.Name())
+	}
+
+	tpl.Columns = strings.Join(columns, ",")
+	tpl.Values = strings.Join(values, ",")
+	return tpl, nil
+}
+
+func setPrimaryField(tpl *modelTpl, f field) {
+	tpl.PrimaryId = fmt.Sprintf("Table_%s_%s", tpl.Name, f.Name)
+	if f.Type == "string" {
+		tpl.PrimaryType = "Type_Str"
+		return
+	}
+	tpl.PrimaryType = "Type_Int"
 }
 
 func Orm(driverName, dsn, directory, dbname string) error {
@@ -76,7 +98,10 @@ func Orm(driverName, dsn, directory, dbname string) error {
 
 	info := strings.Split(directory, dir.Sep())
 	packageName := info[len(info)-1]
-	conn, _ := db.Get()
+	conn, err := db.Get()
+	if err != nil {
+		return err
+	}
 	tables, err := getTables(context.Background(), conn, dbname)
 	if err != nil {
 		return err
@@ -133,7 +158,7 @@ func getType(mysqlType string) string {
 	case "YEAR":
 		return "int16"
 	case "CHAR":
-		return "byte"
+		return "string"
 	case "VARCHAR":
 		return "string"
 	case "BINARY":
@@ -148,7 +173,7 @@ func getType(mysqlType string) string {
 		return "float64"
 	case "DATE":
 		return "time.Time"
-	case "TINYBLOB", "TINYTEXT", "BLOB", "TEXT", "MEDIUMBLOB", "MEDIUMTEXT", "LONGBLOB", "LONGBTEXT", "GEOMETRY", "POINT", "LINESTRING", "POLYGON", "MULTIPOINT",
+	case "TINYBLOB", "TINYTEXT", "BLOB", "TEXT", "MEDIUMBLOB", "MEDIUMTEXT", "LONGBLOB", "LONGTEXT", "GEOMETRY", "POINT", "LINESTRING", "POLYGON", "MULTIPOINT",
 		"MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION", "JSON":
 		return "string"
 	case "ENUM":

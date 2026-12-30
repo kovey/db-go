@@ -4,19 +4,28 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
-
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/logger"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 var Err_Un_Support_Operate = errors.New("unsupport operate")
+
 var Err_Not_In_Transaction = errors.New("not in transaction")
-var Err_Database_Not_Initialized = errors.New("data not initialized")
+
+var Err_Database_Not_Initialized = errors.New("database not initialized")
+
 var Err_Un_Support_Save_Point = errors.New("unsupport save point")
 
-var database ksql.ConnectionInterface
-var logOpen bool = false
+var Err_Model_Type_Mismatch = errors.New("model clone type mismatch")
+
+var (
+	dbMu     sync.RWMutex
+	database ksql.ConnectionInterface
+	logOpen  atomic.Bool
+)
 
 type Config struct {
 	DriverName     string
@@ -29,12 +38,31 @@ type Config struct {
 	LogMax         int
 }
 
+func defaultConn() (ksql.ConnectionInterface, error) {
+	dbMu.RLock()
+	conn := database
+	dbMu.RUnlock()
+	if conn == nil {
+		return nil, Err_Database_Not_Initialized
+	}
+	return conn, nil
+}
+
 func Database() *sql.DB {
-	return database.Database()
+	conn, err := defaultConn()
+	if err != nil {
+		return nil
+	}
+	return conn.Database()
 }
 
 func Open(conn *sql.DB, driverName string) (ksql.ConnectionInterface, error) {
-	if err := conn.Ping(); err != nil {
+	if conn == nil {
+		return nil, errors.New("sql db is nil")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := conn.PingContext(ctx); err != nil {
 		return nil, err
 	}
 
@@ -42,11 +70,11 @@ func Open(conn *sql.DB, driverName string) (ksql.ConnectionInterface, error) {
 }
 
 func Get() (ksql.ConnectionInterface, error) {
-	if database == nil {
-		return nil, Err_Database_Not_Initialized
+	conn, err := defaultConn()
+	if err != nil {
+		return nil, err
 	}
-
-	return database.Clone(), nil
+	return conn.Clone(), nil
 }
 
 func InitBy(db *sql.DB, driverName string) error {
@@ -55,7 +83,9 @@ func InitBy(db *sql.DB, driverName string) error {
 		return err
 	}
 
+	dbMu.Lock()
 	database = conn
+	dbMu.Unlock()
 	return nil
 }
 
@@ -72,26 +102,37 @@ func Init(conf Config) error {
 	db.SetMaxOpenConns(conf.MaxOpenConns)
 	conn, err := Open(db, conf.DriverName)
 	if err != nil {
+		_ = db.Close()
 		return err
 	}
 
+	logOpen.Store(conf.LogOpened)
+	dbMu.Lock()
+	old := database
 	database = conn
-	logOpen = conf.LogOpened
-	if logOpen {
+	dbMu.Unlock()
+	if old != nil && old.Database() != nil {
+		_ = old.Database().Close()
+	}
+	if conf.LogOpened {
 		logger.Open(conf.LogMax)
 	}
 	return nil
 }
 
 func Close() error {
-	if logOpen {
+	if logOpen.Swap(false) {
 		logger.Close()
 	}
-	if database == nil {
+	dbMu.Lock()
+	conn := database
+	database = nil
+	dbMu.Unlock()
+	if conn == nil || conn.Database() == nil {
 		return nil
 	}
 
-	return database.Database().Close()
+	return conn.Database().Close()
 }
 
 func LogUseFile(path string) {
@@ -99,6 +140,9 @@ func LogUseFile(path string) {
 }
 
 func InsertBy(ctx context.Context, conn ksql.ConnectionInterface, table string, data *Data) (int64, error) {
+	if conn == nil {
+		return 0, Err_Database_Not_Initialized
+	}
 	op := NewInsert()
 	op.Table(table)
 	data.Range(func(key string, val any) {
@@ -109,20 +153,34 @@ func InsertBy(ctx context.Context, conn ksql.ConnectionInterface, table string, 
 }
 
 func Insert(ctx context.Context, table string, data *Data) (int64, error) {
-	return InsertBy(ctx, database, table, data)
+	conn, err := defaultConn()
+	if err != nil {
+		return 0, err
+	}
+	return InsertBy(ctx, conn, table, data)
 }
 
 func InsertFromBy(ctx context.Context, conn ksql.ConnectionInterface, table string, columns []string, query ksql.QueryInterface) (int64, error) {
+	if conn == nil {
+		return 0, Err_Database_Not_Initialized
+	}
 	op := NewInsert()
 	op.Table(table).Columns(columns...).From(query)
 	return conn.Insert(ctx, op)
 }
 
 func InsertFrom(ctx context.Context, table string, columns []string, query ksql.QueryInterface) (int64, error) {
-	return InsertFromBy(ctx, database, table, columns, query)
+	conn, err := defaultConn()
+	if err != nil {
+		return 0, err
+	}
+	return InsertFromBy(ctx, conn, table, columns, query)
 }
 
 func UpdateBy(ctx context.Context, conn ksql.ConnectionInterface, table string, data *Data, where ksql.WhereInterface) (int64, error) {
+	if conn == nil {
+		return 0, Err_Database_Not_Initialized
+	}
 	op := NewUpdate()
 	op.Table(table)
 	data.Range(func(key string, val any) {
@@ -134,229 +192,19 @@ func UpdateBy(ctx context.Context, conn ksql.ConnectionInterface, table string, 
 }
 
 func Update(ctx context.Context, table string, data *Data, where ksql.WhereInterface) (int64, error) {
-	return UpdateBy(ctx, database, table, data, where)
+	conn, err := defaultConn()
+	if err != nil {
+		return 0, err
+	}
+	return UpdateBy(ctx, conn, table, data, where)
 }
 
 func DeleteBy(ctx context.Context, conn ksql.ConnectionInterface, table string, where ksql.WhereInterface) (int64, error) {
+	if conn == nil {
+		return 0, Err_Database_Not_Initialized
+	}
 	op := NewDelete()
 	op.Table(table).Where(where)
 
 	return conn.Exec(ctx, op)
-}
-
-func Delete(ctx context.Context, table string, where ksql.WhereInterface) (int64, error) {
-	return DeleteBy(ctx, database, table, where)
-}
-
-func ExecBy(ctx context.Context, conn ksql.ConnectionInterface, op ksql.SqlInterface) (int64, error) {
-	return conn.Exec(ctx, op)
-}
-
-func Exec(ctx context.Context, op ksql.SqlInterface) (int64, error) {
-	return ExecBy(ctx, database, op)
-}
-
-func QueryBy[T ksql.RowInterface](ctx context.Context, conn ksql.ConnectionInterface, op ksql.QueryInterface, models *[]T) error {
-	cc := NewContext(ctx)
-	cc.SqlLogStart(op)
-	defer cc.SqlLogEnd()
-
-	stmt, err := conn.Prepare(cc, op)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	rows, err := stmt.QueryContext(cc, op.Binds()...)
-	if err != nil {
-		return _err(err, op)
-	}
-	defer rows.Close()
-	if rows.Err() != nil {
-		return _err(rows.Err(), op)
-	}
-
-	var m T
-	for rows.Next() {
-		tmp := m.Clone()
-		if err := tmp.Scan(rows, tmp); err != nil {
-			return _err(err, op)
-		}
-
-		tmp.Sharding(op.GetSharding())
-		model, ok := tmp.(T)
-		if !ok {
-			continue
-		}
-
-		model.WithConn(conn)
-		*models = append(*models, model)
-	}
-
-	return nil
-}
-
-func Query[T ksql.RowInterface](ctx context.Context, op ksql.QueryInterface, models *[]T) error {
-	return QueryBy(ctx, database, op, models)
-}
-
-func QueryRowBy[T ksql.RowInterface](ctx context.Context, conn ksql.ConnectionInterface, op ksql.QueryInterface, model T) error {
-	cc := NewContext(ctx)
-	cc.SqlLogStart(op)
-	defer cc.SqlLogEnd()
-
-	stmt, err := conn.Prepare(ctx, op)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	row := stmt.QueryRowContext(ctx, op.Binds()...)
-	if row.Err() != nil {
-		return _err(row.Err(), op)
-	}
-
-	if err := model.Scan(row, model); err != nil {
-		if err == sql.ErrNoRows {
-			return nil
-		}
-
-		return _err(err, op)
-	}
-
-	model.WithConn(conn)
-	model.Sharding(op.GetSharding())
-	return nil
-}
-
-func QueryRow[T ksql.RowInterface](ctx context.Context, op ksql.QueryInterface, model T) error {
-	if conn := model.Conn(); conn != nil {
-		return QueryRowBy(ctx, conn, op, model)
-	}
-	return QueryRowBy(ctx, database, op, model)
-}
-
-func TransactionBy(ctx context.Context, options *sql.TxOptions, call func(ctx context.Context, db ksql.ConnectionInterface) error) ksql.TxError {
-	return database.Clone().TransactionBy(ctx, options, call)
-}
-
-func Transaction(ctx context.Context, call func(ctx context.Context, db ksql.ConnectionInterface) error) ksql.TxError {
-	return TransactionBy(ctx, nil, call)
-}
-
-func Find[T FindType](ctx context.Context, model ksql.ModelInterface, id T) error {
-	return FindWith(ctx, database, model, id)
-}
-
-func FindWith[T FindType](ctx context.Context, conn ksql.ConnectionInterface, model ksql.ModelInterface, id T) error {
-	query := NewQuery()
-	query.Table(model.Table()).Columns(model.Columns()...).Where(model.PrimaryId(), "=", id)
-	return QueryRowBy(ctx, conn, query, model)
-}
-
-func FindBy(ctx context.Context, model ksql.ModelInterface, call func(query ksql.QueryInterface)) error {
-	return FindByWith(ctx, database, model, call)
-}
-
-func FindByWith(ctx context.Context, conn ksql.ConnectionInterface, model ksql.ModelInterface, call func(query ksql.QueryInterface)) error {
-	query := NewQuery()
-	query.Table(model.Table()).Columns(model.Columns()...)
-	call(query)
-	return QueryRowBy(ctx, conn, query, model)
-}
-
-func LockShare[T FindType](ctx context.Context, conn ksql.ConnectionInterface, model ksql.ModelInterface, id T) error {
-	if conn == nil || !conn.InTransaction() {
-		return Err_Not_In_Transaction
-	}
-
-	query := NewQuery()
-	query.Table(model.Table()).Columns(model.Columns()...).Where(model.PrimaryId(), "=", id).For().Share()
-	return QueryRowBy(ctx, conn, query, model)
-}
-
-func LockByShare(ctx context.Context, conn ksql.ConnectionInterface, model ksql.ModelInterface, call func(query ksql.QueryInterface)) error {
-	if conn == nil || !conn.InTransaction() {
-		return Err_Not_In_Transaction
-	}
-
-	query := NewQuery()
-	query.Table(model.Table()).Columns(model.Columns()...).For().Share()
-	call(query)
-	return QueryRowBy(ctx, conn, query, model)
-}
-
-func Lock[T FindType](ctx context.Context, conn ksql.ConnectionInterface, model ksql.ModelInterface, id T) error {
-	if conn == nil || !conn.InTransaction() {
-		return Err_Not_In_Transaction
-	}
-
-	query := NewQuery()
-	query.Table(model.Table()).Columns(model.Columns()...).Where(model.PrimaryId(), "=", id).For().Update()
-	return QueryRowBy(ctx, conn, query, model)
-}
-
-func LockBy(ctx context.Context, conn ksql.ConnectionInterface, model ksql.ModelInterface, call func(query ksql.QueryInterface)) error {
-	if conn == nil || !conn.InTransaction() {
-		return Err_Not_In_Transaction
-	}
-
-	query := NewQuery()
-	query.Table(model.Table()).Columns(model.Columns()...).For().Update()
-	call(query)
-	return QueryRowBy(ctx, conn, query, model)
-}
-
-func Table(ctx context.Context, table string, call func(table ksql.TableInterface)) error {
-	ta := NewTable().Table(table).Alter()
-	call(ta)
-	return ta.Exec(ctx)
-}
-
-func Create(ctx context.Context, table string, call func(table ksql.TableInterface)) error {
-	ta := NewTable().Table(table).Create()
-	call(ta)
-	return ta.Exec(ctx)
-}
-
-func DropTableBy(ctx context.Context, conn ksql.ConnectionInterface, table string) error {
-	op := NewDropTable().Table(table)
-	_, err := conn.Exec(ctx, op)
-	return err
-}
-
-func DropTable(ctx context.Context, table string) error {
-	return DropTableBy(ctx, database, table)
-}
-
-func DropTableIfExistsBy(ctx context.Context, conn ksql.ConnectionInterface, table string) error {
-	op := NewDropTable().Table(table).IfExists()
-	_, err := conn.Exec(ctx, op)
-	return err
-}
-
-func DropTableIfExists(ctx context.Context, table string) error {
-	return DropTableIfExistsBy(ctx, database, table)
-}
-
-func ShowDDLBy(ctx context.Context, conn ksql.ConnectionInterface, table string) (string, error) {
-	var tableName *string
-	var ddl *string
-	if err := conn.ScanRaw(ctx, Raw("SHOW CREATE TABLE `"+table+"`"), &tableName, &ddl); err != nil {
-		return "", err
-	}
-
-	return *ddl, nil
-}
-
-func ShowDDL(ctx context.Context, table string) (string, error) {
-	return ShowDDLBy(ctx, database, table)
-}
-
-func ScanBy(ctx context.Context, conn ksql.ConnectionInterface, query ksql.QueryInterface, vals ...any) error {
-	return conn.Scan(ctx, query, vals...)
-}
-
-func Scan(ctx context.Context, query ksql.QueryInterface, vals ...any) error {
-	return ScanBy(ctx, database, query, vals...)
 }

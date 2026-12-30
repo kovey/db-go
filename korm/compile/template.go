@@ -3,8 +3,8 @@ package compile
 import (
 	"fmt"
 	"go/format"
-	"html/template"
 	"strings"
+	"text/template"
 )
 
 const (
@@ -79,8 +79,8 @@ func (t *templateKorm) init(columns []*_column) {
 }
 
 func (tk *templateKorm) Parse() ([]byte, error) {
-	t := template.Must(template.New("main_tpl").Funcs(template.FuncMap{"safe": func(tag string) template.HTML {
-		return template.HTML(tag)
+	t := template.Must(template.New("main_tpl").Funcs(template.FuncMap{"safe": func(tag string) string {
+		return tag
 	}}).Parse(template_korm))
 	builder := strings.Builder{}
 	if err := t.Execute(&builder, tk); err != nil {

@@ -1,10 +1,9 @@
 package table
 
 import (
-	"strings"
-
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/sql/operator"
+	"strings"
 )
 
 type Index struct {
@@ -87,7 +86,7 @@ func (i *Index) _keyType(builder *strings.Builder) {
 	}
 
 	builder.WriteString(" USING")
-	operator.BuildQuoteString(string(i.alg), builder)
+	operator.BuildPureString(string(i.alg), builder)
 }
 
 func (i *Index) _indexOption(builder *strings.Builder) {
@@ -204,9 +203,4 @@ func (i *Index) Foreign() ksql.TableIndexInterface {
 	i.foreign = "FOREIGN"
 	i.typ = ksql.Index_Type_Foreign
 	return i
-}
-
-func (i *Index) Reference(table string) ksql.ColumnReferenceInterface {
-	i.reference = NewColumnReference(table)
-	return i.reference
 }

@@ -48,17 +48,18 @@ func (d *Delete) _partition(builder *strings.Builder) {
 		return
 	}
 
-	builder.WriteString(" PARTITION ")
+	builder.WriteString(" PARTITION (")
 	for index, partition := range d.partitions {
 		if index > 0 {
-			builder.WriteString(",")
+			builder.WriteString(", ")
 		}
-		operator.BuildColumnString(partition, builder)
+		operator.Column(partition, builder)
 	}
+	builder.WriteString(")")
 }
 
 func (d *Delete) _where(builder *strings.Builder) {
-	if d.where == nil {
+	if d.where == nil || d.where.Empty() {
 		return
 	}
 

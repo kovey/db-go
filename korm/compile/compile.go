@@ -65,79 +65,102 @@ func _parseStruct(pkg *_packageFile) *_structInfos {
 	for file, f := range pkg.files {
 		for _, d := range f.Decls {
 			if gn, ok := d.(*ast.GenDecl); ok && gn.Doc != nil {
-				var flag = ""
-				if !isKormStruct(gn, &flag) {
-					continue
-				}
-
-				var _struct *_structInfo
-				for _, s := range gn.Specs {
-					if ss, ok := s.(*ast.TypeSpec); ok {
-						if tmp, ok := sts.structs[ss.Name.Name]; ok {
-							_struct = tmp
-							_struct.ts = ss
-						} else {
-							_struct = &_structInfo{name: ss.Name.Name, file: f, filePath: file, tpl: &templateKorm{Name: ss.Name.Name}, ts: ss, fns: make(map[string]*_funcInfo)}
-							sts.structs[_struct.name] = _struct
-						}
-						break
-					}
-				}
-
-				if flag != "" {
-					_struct.hasGen = true
-					_struct.flag = flag
-					sts.files[file] = f
-				}
-				sts.structs[_struct.name] = _struct
+				parseGenDecl(sts, file, f, gn)
 			}
 
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil {
-				if len(fn.Recv.List) == 0 || !isSupport(fn.Name.Name) {
-					continue
-				}
-
-				star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
-				if !ok || star.X == nil {
-					continue
-				}
-
-				indent, ok := star.X.(*ast.Ident)
-				if !ok {
-					continue
-				}
-
-				has := false
-				if fn.Doc != nil {
-					for i := len(fn.Doc.List) - 1; i >= 0; i-- {
-						if strings.Trim(fn.Doc.List[i].Text, " ") == korm_gen_flag_only {
-							has = true
-							break
-						}
-					}
-				}
-
-				var _struct = sts.structs[indent.Name]
-				if _struct == nil {
-					_struct = &_structInfo{name: indent.Name, filePath: file, file: f, tpl: &templateKorm{Name: indent.Name}, fnHasGen: has, fns: make(map[string]*_funcInfo)}
-					sts.structs[indent.Name] = _struct
-				}
-				ffn := &_funcInfo{fn: fn, hasGen: has, structName: "self"}
-				if len(fn.Recv.List[0].Names) > 0 {
-					ffn.recvName = fn.Recv.List[0].Names[0].Name
-				}
-				_struct.fns[ffn.fn.Name.Name] = ffn
-				if has {
-					_struct.fnHasGen = true
-					if _, ok := sts.files[file]; !ok {
-						sts.files[file] = f
-					}
-				}
+				parseFuncDecl(sts, file, f, fn)
 			}
 		}
 	}
 
 	return sts
+}
+
+func parseGenDecl(sts *_structInfos, file string, f *ast.File, gn *ast.GenDecl) {
+	var flag string
+	if !isKormStruct(gn, &flag) {
+		return
+	}
+
+	st := findOrCreateStruct(sts, file, f, gn)
+	if st == nil {
+		return
+	}
+	if flag != "" {
+		st.hasGen = true
+		st.flag = flag
+		sts.files[file] = f
+	}
+	sts.structs[st.name] = st
+}
+
+func findOrCreateStruct(sts *_structInfos, file string, f *ast.File, gn *ast.GenDecl) *_structInfo {
+	for _, s := range gn.Specs {
+		ss, ok := s.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+		if tmp, ok := sts.structs[ss.Name.Name]; ok {
+			tmp.ts = ss
+			return tmp
+		}
+		st := &_structInfo{name: ss.Name.Name, file: f, filePath: file, tpl: &templateKorm{Name: ss.Name.Name}, ts: ss, fns: make(map[string]*_funcInfo)}
+		sts.structs[st.name] = st
+		return st
+	}
+	return nil
+}
+
+func parseFuncDecl(sts *_structInfos, file string, f *ast.File, fn *ast.FuncDecl) {
+	receiver := funcReceiver(fn)
+	if receiver == "" || !isSupport(fn.Name.Name) {
+		return
+	}
+	has := hasKormGenDoc(fn)
+	st := sts.structs[receiver]
+	if st == nil {
+		st = &_structInfo{name: receiver, filePath: file, file: f, tpl: &templateKorm{Name: receiver}, fnHasGen: has, fns: make(map[string]*_funcInfo)}
+		sts.structs[receiver] = st
+	}
+	ffn := &_funcInfo{fn: fn, hasGen: has, structName: "self"}
+	if len(fn.Recv.List[0].Names) > 0 {
+		ffn.recvName = fn.Recv.List[0].Names[0].Name
+	}
+	st.fns[fn.Name.Name] = ffn
+	if has {
+		st.fnHasGen = true
+		if _, ok := sts.files[file]; !ok {
+			sts.files[file] = f
+		}
+	}
+}
+
+func funcReceiver(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok || star.X == nil {
+		return ""
+	}
+	ident, ok := star.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return ident.Name
+}
+
+func hasKormGenDoc(fn *ast.FuncDecl) bool {
+	if fn.Doc == nil {
+		return false
+	}
+	for i := len(fn.Doc.List) - 1; i >= 0; i-- {
+		if strings.Trim(fn.Doc.List[i].Text, " ") == korm_gen_flag_only {
+			return true
+		}
+	}
+	return false
 }
 
 func Compile(projectDir, tempDir string, args []string) error {
@@ -159,8 +182,7 @@ func Compile(projectDir, tempDir string, args []string) error {
 			continue
 		}
 		if strings.HasPrefix(arg, projectDir+string(filepath.Separator)) && strings.HasSuffix(arg, ".go") {
-			files = args[i:]
-			break
+			files = append(files, arg)
 		}
 	}
 

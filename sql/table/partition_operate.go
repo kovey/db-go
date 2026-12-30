@@ -1,11 +1,10 @@
 package table
 
 import (
-	"strconv"
-	"strings"
-
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/sql/operator"
+	"strconv"
+	"strings"
 )
 
 type PartitionOperate struct {
@@ -112,26 +111,34 @@ func (p *PartitionOperate) isAll() bool {
 
 func (p *PartitionOperate) Build(builder *strings.Builder) {
 	builder.WriteString(p.method)
-	if len(p.partitionNames) > 0 {
-		builder.WriteString(" ")
-		if p.isAll() {
-			builder.WriteString("ALL")
-		} else {
-			for index, name := range p.partitionNames {
-				if index > 0 {
-					builder.WriteString(", ")
-				}
-
-				operator.Column(name, builder)
-			}
-		}
-	}
+	p.buildNames(builder)
 
 	if p.number > 0 {
 		builder.WriteString(" ")
 		builder.WriteString(strconv.Itoa(p.number))
 	}
 
+	p.buildMethodBody(builder)
+}
+
+func (p *PartitionOperate) buildNames(builder *strings.Builder) {
+	if len(p.partitionNames) == 0 {
+		return
+	}
+	builder.WriteString(" ")
+	if p.isAll() {
+		builder.WriteString("ALL")
+		return
+	}
+	for index, name := range p.partitionNames {
+		if index > 0 {
+			builder.WriteString(", ")
+		}
+		operator.Column(name, builder)
+	}
+}
+
+func (p *PartitionOperate) buildMethodBody(builder *strings.Builder) {
 	switch p.method {
 	case "ADD":
 		builder.WriteString(" (")
@@ -141,23 +148,31 @@ func (p *PartitionOperate) Build(builder *strings.Builder) {
 		builder.WriteString(" TABLESPACE")
 	case "REORGANIZE PARTITION":
 		builder.WriteString(" INTO (")
-		for index, define := range p.defines {
-			if index > 0 {
-				builder.WriteString(", ")
-			}
-
-			define.Build(builder)
-		}
+		p.buildDefines(builder)
 		builder.WriteString(")")
 	case "EXCHANGE PARTITION":
 		builder.WriteString(" WITH TABLE ")
 		operator.Column(p.table, builder)
-		if p.validation != "" {
-			builder.WriteString(" ")
-			builder.WriteString(p.validation)
-			builder.WriteString(" VALIDATION")
-		}
+		p.buildValidation(builder)
 	}
+}
+
+func (p *PartitionOperate) buildDefines(builder *strings.Builder) {
+	for index, define := range p.defines {
+		if index > 0 {
+			builder.WriteString(", ")
+		}
+		define.Build(builder)
+	}
+}
+
+func (p *PartitionOperate) buildValidation(builder *strings.Builder) {
+	if p.validation == "" {
+		return
+	}
+	builder.WriteString(" ")
+	builder.WriteString(p.validation)
+	builder.WriteString(" VALIDATION")
 }
 
 type PartitionOperates struct {
@@ -174,8 +189,4 @@ func (p *PartitionOperates) Build(builder *strings.Builder) {
 		builder.WriteString(" ")
 		po.Build(builder)
 	}
-}
-
-func (p *PartitionOperates) Empty() bool {
-	return len(p.operates) == 0
 }

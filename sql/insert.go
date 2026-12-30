@@ -1,10 +1,9 @@
 package sql
 
 import (
-	"strings"
-
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/sql/operator"
+	"strings"
 )
 
 type assignment struct {
@@ -108,11 +107,15 @@ func (i *Insert) _keyword(builder *strings.Builder) {
 
 func (i *Insert) _name(builder *strings.Builder) {
 	operator.BuildColumnString(i.table, builder)
-	for index, partition := range i.partitions {
-		if index > 0 {
-			builder.WriteString(",")
+	if len(i.partitions) > 0 {
+		builder.WriteString(" PARTITION (")
+		for index, partition := range i.partitions {
+			if index > 0 {
+				builder.WriteString(", ")
+			}
+			operator.Column(partition, builder)
 		}
-		operator.BuildColumnString(partition, builder)
+		builder.WriteString(")")
 	}
 }
 
@@ -121,7 +124,7 @@ func (i *Insert) _set(builder *strings.Builder) {
 		return
 	}
 
-	builder.WriteString(" SET ")
+	builder.WriteString(" SET")
 	i.sets.Build(builder)
 	i.binds = append(i.binds, i.sets.binds...)
 }
@@ -188,17 +191,17 @@ func (i *Insert) _as(builder *strings.Builder) {
 		return
 	}
 
-	builder.WriteString(" AS")
+	builder.WriteString(" AS ")
+	operator.Column(i.rowAs, builder)
 	if len(i.columnsAs) > 0 {
-		builder.WriteString(" ")
-	}
-
-	for index, as := range i.columnsAs {
-		if index > 0 {
-			builder.WriteString(",")
+		builder.WriteString(" (")
+		for index, as := range i.columnsAs {
+			if index > 0 {
+				builder.WriteString(", ")
+			}
+			operator.Column(as, builder)
 		}
-
-		operator.BuildColumnString(as, builder)
+		builder.WriteString(")")
 	}
 }
 
@@ -207,7 +210,7 @@ func (i *Insert) _on(builder *strings.Builder) {
 		return
 	}
 
-	builder.WriteString(" ON DUPLICATE KEY UPDATE ")
+	builder.WriteString(" ON DUPLICATE KEY UPDATE")
 	i.onUpdates.Build(builder)
 	i.binds = append(i.binds, i.onUpdates.binds...)
 }
@@ -282,26 +285,5 @@ func (i *Insert) Partitions(names ...string) ksql.InsertInterface {
 func (i *Insert) As(rowAlias string, colAlias ...string) ksql.InsertInterface {
 	i.rowAs = rowAlias
 	i.columnsAs = append(i.columnsAs, colAlias...)
-	return i
-}
-
-func (i *Insert) OnDuplicateKeyUpdate(column, valueOrColumn string) ksql.InsertInterface {
-	i.onUpdates.Append(&assignment{column: column, value: valueOrColumn})
-	return i
-}
-
-func (i *Insert) OnDuplicateKeyUpdateExpress(expr ksql.ExpressInterface) ksql.InsertInterface {
-	i.onUpdates.Append(&assignment{expr: expr})
-	return i
-}
-
-func (i *Insert) OnDuplicateKeyUpdateColumn(column, otherColumn string) ksql.InsertInterface {
-	i.onUpdates.Append(&assignment{column: column, value: otherColumn, isField: true})
-	return i
-}
-
-func (i *Insert) FromTable(table string) ksql.InsertInterface {
-	i.fromTable = table
-	i.from = nil
 	return i
 }

@@ -3,6 +3,7 @@ package sql
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/express"
@@ -16,19 +17,30 @@ func Raw(raw string, binds ...any) ksql.ExpressInterface {
 
 func RawValue(val any) string {
 	switch tmp := val.(type) {
+	case nil:
+		return "NULL"
 	case string:
-		return fmt.Sprintf("'%s'", tmp)
+		return fmt.Sprintf("'%s'", escapeRawString(tmp))
+	case []byte:
+		return fmt.Sprintf("'%s'", escapeRawString(string(tmp)))
 	case float32, float64:
 		return fmt.Sprintf("%f", tmp)
 	case bool:
 		return fmt.Sprintf("%t", tmp)
+	case time.Time:
+		return fmt.Sprintf("'%s'", tmp.Format(time.DateTime))
 	default:
 		if t, ok := val.(StringInterface); ok {
-			return fmt.Sprintf("'%s'", t.String())
+			return fmt.Sprintf("'%s'", escapeRawString(t.String()))
 		}
 
-		return fmt.Sprintf("%d", tmp)
+		return fmt.Sprintf("%v", tmp)
 	}
+}
+
+func escapeRawString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, `'`, `''`)
 }
 
 func Quote(name string, builder *strings.Builder) {

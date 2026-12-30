@@ -10,11 +10,12 @@ import (
 
 type Model struct {
 	*model.Model
-	key any
+	key       any
+	baseTable string
 }
 
 func NewModel(table, primaryId string, t model.PrimaryType) *Model {
-	return &Model{Model: model.NewModel(table, primaryId, t)}
+	return &Model{Model: model.NewModel(table, primaryId, t), baseTable: table}
 }
 
 func (m *Model) Key() any {
@@ -23,14 +24,24 @@ func (m *Model) Key() any {
 
 func (m *Model) WithKey(key any) {
 	m.key = key
-	m.SetTable(fmt.Sprintf("%s_%d", m.Model.Table(), database.node(m.key)))
+	node := 0
+	if database != nil {
+		node = database.node(key)
+	}
+	m.SetTable(fmt.Sprintf("%s_%d", m.baseTable, node))
 }
 
 func Rows[T ModelInterface](key any, models *[]T) ksql.BuilderInterface[T] {
 	var m T
 	tmp := m.Clone().(T)
 	tmp.WithKey(key)
-	return db.ShardingModels(tmp.Table(), models).WithConn(database.conn(key))
+	builder := db.ShardingModels(tmp.Table(), models).WithConn(database.conn(key))
+	builder.OnRow(func(row ksql.RowInterface) {
+		if item, ok := row.(ShardingInterface); ok {
+			item.WithKey(key)
+		}
+	})
+	return builder
 }
 
 func Row[T ModelInterface](key any, model T) ksql.BuilderInterface[T] {

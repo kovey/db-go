@@ -99,29 +99,36 @@ func (j *Join) _on(builder *strings.Builder) {
 		operator.BuildColumnString(j.as, builder)
 	}
 
-	if !j.ons.Empty() || len(j.orOns) > 0 {
-		builder.WriteString(" ON ")
-		canOr := false
-		if !j.ons.Empty() {
-			canOr = true
-			j.ons.Build(builder)
-			j.binds = append(j.binds, j.ons.binds...)
+	if j.ons.Empty() && len(j.orOns) == 0 {
+		return
+	}
+	builder.WriteString(" ON ")
+	canOr := j.buildAndOn(builder)
+	j.buildOrOns(builder, canOr)
+}
+
+func (j *Join) buildAndOn(builder *strings.Builder) bool {
+	if j.ons.Empty() {
+		return false
+	}
+	j.ons.Build(builder)
+	j.binds = append(j.binds, j.ons.binds...)
+	return true
+}
+
+func (j *Join) buildOrOns(builder *strings.Builder, needOr bool) {
+	if len(j.orOns) == 0 {
+		return
+	}
+	if needOr {
+		builder.WriteString(" OR ")
+	}
+	for index, on := range j.orOns {
+		if index > 0 {
+			builder.WriteString(" OR ")
 		}
-
-		if len(j.orOns) > 0 {
-			if canOr {
-				builder.WriteString(" OR ")
-			}
-
-			for index, on := range j.orOns {
-				if index > 0 {
-					builder.WriteString(" OR ")
-				}
-
-				on.Build(builder)
-				j.binds = append(j.binds, on.binds...)
-			}
-		}
+		on.Build(builder)
+		j.binds = append(j.binds, on.binds...)
 	}
 }
 
@@ -202,4 +209,36 @@ func (j *Join) Express(ex ksql.ExpressInterface) ksql.JoinInterface {
 
 func (j *Join) Binds() []any {
 	return j.binds
+}
+
+func (j *Join) clone() *Join {
+	if j == nil {
+		return nil
+	}
+
+	n := NewJoin()
+	n.table = j.table
+	n.as = j.as
+	n.t = j.t
+	n.isExpress = j.isExpress
+	n.expr = j.expr
+	if j.ons != nil {
+		n.ons = &JoinOn{ons: make([]*joinOn, 0, len(j.ons.ons))}
+		for _, on := range j.ons.ons {
+			cp := *on
+			n.ons.ons = append(n.ons.ons, &cp)
+		}
+	}
+	for _, on := range j.orOns {
+		if on == nil {
+			continue
+		}
+		cp := &JoinOn{ons: make([]*joinOn, 0, len(on.ons))}
+		for _, item := range on.ons {
+			it := *item
+			cp.ons = append(cp.ons, &it)
+		}
+		n.orOns = append(n.orOns, cp)
+	}
+	return n
 }

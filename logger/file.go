@@ -66,4 +66,5 @@ func (f *File) Close() {
 	}
 
 	f.file.Close()
+	f.file = nil
 }

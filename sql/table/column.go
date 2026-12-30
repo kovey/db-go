@@ -1,10 +1,9 @@
 package table
 
 import (
-	"strings"
-
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/sql/operator"
+	"strings"
 )
 
 type Default struct {
@@ -112,8 +111,14 @@ func (c *Column) _format(builder *strings.Builder) {
 }
 
 func (c *Column) _attr(builder *strings.Builder) {
-	operator.BuildQuoteString(c.engineAttr, builder)
-	operator.BuildQuoteString(c.secEngineAttr, builder)
+	if c.engineAttr != "" {
+		builder.WriteString(" ENGINE_ATTRIBUTE =")
+		operator.BuildQuoteString(c.engineAttr, builder)
+	}
+	if c.secEngineAttr != "" {
+		builder.WriteString(" SECONDARY_ENGINE_ATTRIBUTE =")
+		operator.BuildQuoteString(c.secEngineAttr, builder)
+	}
 	operator.BuildPureString(string(c.storage), builder)
 }
 
@@ -204,43 +209,4 @@ func (c *Column) Reference(table string) ksql.ColumnReferenceInterface {
 func (c *Column) CheckConstraint() ksql.ColumnCheckConstraintInterface {
 	c.check = NewColumnCheckConstraint()
 	return c.check
-}
-
-func (c *Column) Nullable() ksql.ColumnInterface {
-	c.null = "NULL"
-	return c
-}
-
-func (c *Column) AutoIncrement() ksql.ColumnInterface {
-	c.autoInc = "AUTO_INCREMENT"
-	return c
-}
-
-func (c *Column) Unsigned() ksql.ColumnInterface {
-	c.isUnsigned = true
-	return c
-}
-
-func (c *Column) UseCurrent() ksql.ColumnInterface {
-	c.Default(ksql.CURRENT_TIMESTAMP)
-	return c
-}
-
-func (c *Column) UseCurrentOnUpdate() ksql.ColumnInterface {
-	c.Default(ksql.CURRENT_TIMESTAMP_ON_UPDATE_CURRENT_TIMESTAMP)
-	return c
-}
-
-func (c *Column) Default(value string) ksql.ColumnInterface {
-	if c.def != nil {
-		return c
-	}
-
-	c.def = &Default{Value: value, IsKeyword: ksql.IsDefaultKeyword(value)}
-	return c
-}
-
-func (c *Column) Comment(comment string) ksql.ColumnInterface {
-	c.comment = comment
-	return c
 }

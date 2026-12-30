@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-
 	ksql "github.com/kovey/db-go/v3"
 	"github.com/kovey/db-go/v3/db/driver"
 	ks "github.com/kovey/db-go/v3/sql"
@@ -34,7 +33,7 @@ func (c *Connection) BeginTo(ctx context.Context, point string) error {
 		return Err_Un_Support_Save_Point
 	}
 
-	_, err := c.ExecRaw(ctx, ks.Raw("SAVEPOINT ?", point))
+	_, err := c.ExecRaw(ctx, ks.Raw(fmt.Sprintf("SAVEPOINT `%s`", escapeSavePoint(point))))
 	return err
 }
 
@@ -42,10 +41,6 @@ func (c *Connection) beginTo(ctx context.Context) error {
 	c.transCount++
 	if err := c.BeginTo(ctx, fmt.Sprintf("trans_%d", c.transCount)); err != nil {
 		c.transCount--
-		if err == Err_Un_Support_Save_Point {
-			return nil
-		}
-
 		return err
 	}
 
@@ -57,7 +52,7 @@ func (c *Connection) RollbackTo(ctx context.Context, point string) error {
 		return Err_Un_Support_Save_Point
 	}
 
-	_, err := c.ExecRaw(ctx, ks.Raw("ROLLBACK TO SAVEPOINT ?", point))
+	_, err := c.ExecRaw(ctx, ks.Raw(fmt.Sprintf("ROLLBACK TO SAVEPOINT `%s`", escapeSavePoint(point))))
 	return err
 }
 
@@ -76,7 +71,7 @@ func (c *Connection) CommitTo(ctx context.Context, point string) error {
 		return Err_Un_Support_Save_Point
 	}
 
-	_, err := c.ExecRaw(ctx, ks.Raw("RELEASE SAVEPOINT ?", point))
+	_, err := c.ExecRaw(ctx, ks.Raw(fmt.Sprintf("RELEASE SAVEPOINT `%s`", escapeSavePoint(point))))
 	return err
 }
 
@@ -132,6 +127,7 @@ func (c *Connection) Commit(ctx context.Context) error {
 
 func (c *Connection) reset() {
 	c.tx = nil
+	c.transCount = 0
 }
 
 func (c *Connection) Transaction(ctx context.Context, call func(ctx context.Context, conn ksql.ConnectionInterface) error) ksql.TxError {
@@ -142,6 +138,13 @@ func (c *Connection) TransactionBy(ctx context.Context, options *sql.TxOptions, 
 	if err := c.Begin(ctx, options); err != nil {
 		return &TxErr{beginErr: err}
 	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			_ = c.Rollback(ctx)
+			panic(r)
+		}
+	}()
 
 	callErr := call(ctx, c)
 	if callErr != nil {
@@ -295,85 +298,4 @@ func (c *Connection) PrepareRaw(ctx context.Context, raw ksql.ExpressInterface) 
 
 	stmt, err := c.database.PrepareContext(ctx, raw.Statement())
 	return stmt, _errRaw(err, raw)
-}
-
-func (c *Connection) ExecRaw(ctx context.Context, raw ksql.ExpressInterface) (sql.Result, error) {
-	if !raw.IsExec() {
-		return nil, _errRaw(Err_Sql_Not_Exec, raw)
-	}
-
-	cc := NewContext(ctx)
-	cc.RawSqlLogStart(raw)
-	defer cc.SqlLogEnd()
-
-	stmt, err := c.PrepareRaw(cc, raw)
-	if err != nil {
-		return nil, err
-	}
-	defer stmt.Close()
-
-	result, err := stmt.ExecContext(cc, raw.Binds()...)
-	return result, _errRaw(err, raw)
-}
-
-func (c *Connection) InTransaction() bool {
-	return c.tx != nil
-}
-
-func (c *Connection) ScanRaw(ctx context.Context, raw ksql.ExpressInterface, data ...any) error {
-	if raw.IsExec() {
-		return _errRaw(Err_Sql_Not_Query, raw)
-	}
-
-	cc := NewContext(ctx)
-	cc.RawSqlLogStart(raw)
-	defer cc.SqlLogEnd()
-
-	stmt, err := c.PrepareRaw(cc, raw)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	row := stmt.QueryRowContext(cc, raw.Binds()...)
-	if row.Err() != nil {
-		return _errRaw(row.Err(), raw)
-	}
-
-	if err := row.Scan(data...); err != nil {
-		if err == sql.ErrNoRows {
-			return nil
-		}
-
-		return _errRaw(err, raw)
-	}
-
-	return nil
-}
-
-func (c *Connection) Scan(ctx context.Context, query ksql.QueryInterface, data ...any) error {
-	cc := NewContext(ctx)
-	cc.SqlLogStart(query)
-	defer cc.SqlLogEnd()
-
-	stmt, err := c.Prepare(cc, query)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	row := stmt.QueryRowContext(cc, query.Binds()...)
-	if row.Err() != nil {
-		return _err(err, query)
-	}
-
-	if err := row.Scan(data...); err != nil {
-		if err == sql.ErrNoRows {
-			return nil
-		}
-
-		return _err(err, query)
-	}
-
-	return nil
 }

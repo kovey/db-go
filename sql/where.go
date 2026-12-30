@@ -47,6 +47,16 @@ func (w *whereOp) Build(builder *strings.Builder) {
 		return
 	}
 
+	if w.isArr && len(w.values) == 0 {
+		if strings.Contains(strings.ToUpper(string(w.op)), "NOT") {
+			builder.WriteString("1 = 1")
+			return
+		}
+
+		builder.WriteString("0 = 1")
+		return
+	}
+
 	operator.Column(w.column, builder)
 	operator.BuildPureString(string(w.op), builder)
 	if w.sub != nil {
@@ -99,10 +109,29 @@ func NewWhere() *Where {
 }
 
 func (w *Where) Clone() ksql.WhereInterface {
+	return w.clone()
+}
+
+func (w *Where) clone() *Where {
 	o := NewWhere()
-	o.ops = w.ops
-	o.orWheres = w.orWheres
-	o.andWheres = w.andWheres
+	o.onlyBody = w.onlyBody
+	o.ops = make([]*whereOp, 0, len(w.ops))
+	for _, op := range w.ops {
+		cp := *op
+		if op.values != nil {
+			cp.values = append([]any(nil), op.values...)
+		}
+		if op.sub != nil {
+			cp.sub = op.sub.Clone()
+		}
+		o.ops = append(o.ops, &cp)
+	}
+	for _, child := range w.orWheres {
+		o.orWheres = append(o.orWheres, child.clone())
+	}
+	for _, child := range w.andWheres {
+		o.andWheres = append(o.andWheres, child.clone())
+	}
 	return o
 }
 

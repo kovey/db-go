@@ -58,6 +58,7 @@ type BuilderInterface[T RowInterface] interface {
 	Distinct() BuilderInterface[T]
 	FuncDistinct(fun, column, as string) BuilderInterface[T]
 	WithConn(conn ConnectionInterface) BuilderInterface[T]
+	OnRow(hook func(RowInterface)) BuilderInterface[T]
 }
 
 type TableInterface interface {

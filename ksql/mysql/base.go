@@ -26,6 +26,6 @@ func (b *base) Scan(s ksql.ScanInterface, r ksql.RowInterface) error {
 	}
 
 	b.isInitialized = true
-	b.empty = true
+	b.empty = false
 	return nil
 }

@@ -81,6 +81,7 @@ func (u *UpdateMulti) SetColumn(column string, otherColumn string) ksql.UpdateMu
 
 func (u *UpdateMulti) Join(table string) ksql.JoinInterface {
 	join := NewJoin().Inner()
+	join.Table(table)
 	u.joins = append(u.joins, join)
 	return join
 }
@@ -93,12 +94,14 @@ func (u *UpdateMulti) JoinExpress(express ksql.ExpressInterface) ksql.JoinInterf
 
 func (u *UpdateMulti) LeftJoin(table string) ksql.JoinInterface {
 	join := NewJoin().Left()
+	join.Table(table)
 	u.joins = append(u.joins, join)
 	return join
 }
 
 func (u *UpdateMulti) RightJoin(table string) ksql.JoinInterface {
 	join := NewJoin().Right()
+	join.Table(table)
 	u.joins = append(u.joins, join)
 	return join
 }

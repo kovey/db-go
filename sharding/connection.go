@@ -3,7 +3,6 @@ package sharding
 import (
 	"context"
 	"database/sql"
-
 	ksql "github.com/kovey/db-go/v3"
 )
 
@@ -14,6 +13,9 @@ type baseConnection struct {
 }
 
 func (b *baseConnection) first() ksql.ConnectionInterface {
+	if b == nil || len(b.conns) == 0 {
+		return nil
+	}
 	return b.conns[0]
 }
 
@@ -26,12 +28,17 @@ func (b *baseConnection) node(key any) int {
 }
 
 func (b *baseConnection) Close() error {
-	var err error
+	var firstErr error
 	for _, conn := range b.conns {
-		err = conn.Database().Close()
+		if conn == nil || conn.Database() == nil {
+			continue
+		}
+		if err := conn.Database().Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 
-	return err
+	return firstErr
 }
 
 func (b *baseConnection) Range(call func(index int, conn ksql.ConnectionInterface) error) error {
@@ -67,6 +74,9 @@ func (c *Connection) _keys(keys []any) {
 }
 
 func (c *Connection) Get(key any) ksql.ConnectionInterface {
+	if c == nil {
+		return nil
+	}
 	if conn, ok := c.currents[key]; ok {
 		return conn
 	}
@@ -165,6 +175,9 @@ func (c *Connection) Rollback(ctx context.Context) ksql.TxError {
 	}
 
 	c.inTransaction = false
+	if txErr == nil {
+		return nil
+	}
 	return txErr
 }
 
@@ -181,31 +194,8 @@ func (c *Connection) Commit(ctx context.Context) ksql.TxError {
 	}
 
 	c.inTransaction = false
+	if txErr == nil {
+		return nil
+	}
 	return txErr
-}
-
-func (c *Connection) Transaction(ctx context.Context, keys []any, call func(ctx context.Context, conn ConnectionInterface) error) ksql.TxError {
-	return c.TransactionBy(ctx, keys, nil, call)
-}
-
-func (c *Connection) TransactionBy(ctx context.Context, keys []any, options *sql.TxOptions, call func(ctx context.Context, conn ConnectionInterface) error) ksql.TxError {
-	c._keys(keys)
-	if err := c.Begin(ctx, options); err != nil {
-		return err
-	}
-
-	if err := call(ctx, c); err != nil {
-		if txErr := c.Rollback(ctx); txErr != nil {
-			tmp := txErr.(*TxErr)
-			return tmp.AppendCall(err)
-		}
-
-		return newTxErr().AppendCall(err)
-	}
-
-	return c.Commit(ctx)
-}
-
-func (c *Connection) ScanRaw(key any, ctx context.Context, raw ksql.ExpressInterface, data ...any) error {
-	return c.Get(key).ScanRaw(ctx, raw, data...)
 }

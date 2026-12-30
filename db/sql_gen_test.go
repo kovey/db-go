@@ -38,8 +38,10 @@ func newTestUser() *test_user {
 }
 
 func (t *test_user) Clone() ksql.RowInterface { return newTestUser() }
-func (t *test_user) Columns() []string        { return []string{"id", "age", "name", "create_time", "balance"} }
-func (t *test_user) Values() []any            { return []any{&t.Id, &t.Age, &t.Name, &t.CreateTime, &t.Balance} }
+func (t *test_user) Columns() []string {
+	return []string{"id", "age", "name", "create_time", "balance"}
+}
+func (t *test_user) Values() []any { return []any{&t.Id, &t.Age, &t.Name, &t.CreateTime, &t.Balance} }
 
 // ─────────────────────────────────────────────
 // Layer 1 — SQL generation assertions
@@ -425,7 +427,7 @@ func TestInsert_MultipleRows(t *testing.T) {
 
 func TestInsert_Partitions(t *testing.T) {
 	ins := NewInsert().Partitions("p0").Table("user").Add("name", "alice").Add("age", 18)
-	assert.Contains(t, ins.Prepare(), "INTO `user` `p0`")
+	assert.Contains(t, ins.Prepare(), "INTO `user` PARTITION (`p0`)")
 }
 
 func TestInsert_As(t *testing.T) {
@@ -704,7 +706,7 @@ func TestRaw_Statement(t *testing.T) {
 	r := Raw("SELECT * FROM user WHERE id = ?", 1)
 	assert.Equal(t, "SELECT * FROM user WHERE id = ?", r.Statement())
 	assert.Equal(t, []any{1}, r.Binds())
-	assert.False(t, r.IsExec())  // SELECT is a query
+	assert.False(t, r.IsExec()) // SELECT is a query
 	assert.True(t, Raw("INSERT INTO t VALUES(?)", 1).IsExec())
 	assert.True(t, Raw("UPDATE t SET x = ?", 1).IsExec())
 	assert.True(t, Raw("DELETE FROM t WHERE x = ?", 1).IsExec())

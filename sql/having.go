@@ -24,10 +24,29 @@ func NewHaving() *Having {
 }
 
 func (w *Having) Clone() ksql.HavingInterface {
+	return w.clone()
+}
+
+func (w *Having) clone() *Having {
 	o := NewHaving()
-	o.ops = w.ops
-	o.orWheres = w.orWheres
-	o.andWheres = w.andWheres
+	o.onlyBody = w.onlyBody
+	o.ops = make([]*whereOp, 0, len(w.ops))
+	for _, op := range w.ops {
+		cp := *op
+		if op.values != nil {
+			cp.values = append([]any(nil), op.values...)
+		}
+		if op.sub != nil {
+			cp.sub = op.sub.Clone()
+		}
+		o.ops = append(o.ops, &cp)
+	}
+	for _, child := range w.orWheres {
+		o.orWheres = append(o.orWheres, child.clone())
+	}
+	for _, child := range w.andWheres {
+		o.andWheres = append(o.andWheres, child.clone())
+	}
 	return o
 }
 

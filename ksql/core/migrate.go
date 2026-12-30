@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -19,55 +20,65 @@ const (
 )
 
 func Migrate(ctx context.Context, t MigrateType) {
+	if err := MigrateErr(ctx, t); err != nil {
+		debug.Erro("migrate error: %s", err)
+	}
+}
+
+func MigrateErr(ctx context.Context, t MigrateType) error {
 	if err := check(ctx); err != nil {
-		debug.Erro("create migrate table error: %s", err)
-		return
+		return fmt.Errorf("create migrate table error: %w", err)
 	}
 
 	sort.Sort(mig)
 	debug.Info("migrate begin...")
 	beginTime := time.Now().UnixMicro()
-	mig.Range(func(key uint64, mi migplug.MigrateInterface) {
+	for _, key := range mig.Keys() {
+		mi := mig.Get(key)
 		m := newMigrateTable()
 		err := db.Model(m).Where("migrate_id", "=", mi.Id()).First(ctx)
 		if err != nil {
 			debug.Erro("fecth migrate error: %s", err)
-			return
+			return err
 		}
 
 		switch t {
 		case TypeUp:
 			if !m.Empty() {
-				return
+				continue
 			}
 
 			debug.Info("migrate upgrade[%s] begin...", mi.Name())
 			defer debug.Info("migrate upgrade[%s] end.", mi.Name())
 			if err := mi.Up(ctx); err != nil {
 				debug.Erro("migrate upgrade error: %s", err)
-				return
+				return err
 			}
-			Create(ctx, mi)
+			if err := CreateErr(ctx, mi); err != nil {
+				return err
+			}
 			debug.Info("migrate upgrade[%s] success.", mi.Name())
 		case TypeDown:
 			if m.Empty() {
-				return
+				continue
 			}
 
 			debug.Info("migrate downgrade[%s] begin...", mi.Name())
 			defer debug.Info("migrate downgrade[%s] end.", mi.Name())
 			if err := mi.Down(ctx); err != nil {
 				debug.Erro("migrate downgrade error: %s", err)
-				return
+				return err
 			}
 
 			if err := m.Delete(ctx); err != nil {
 				debug.Erro("migrate downgrade error: %s", err)
+				return err
 			}
 			debug.Info("migrate downgrade[%s] success.", mi.Name())
 		}
-	})
+	}
 	debug.Info("migrate end. time used: %.3fms", float64(time.Now().UnixMicro()-beginTime)*0.001)
+	return nil
 }
 
 func Has(ctx context.Context, id uint64) (bool, error) {
@@ -79,16 +90,22 @@ func Has(ctx context.Context, id uint64) (bool, error) {
 }
 
 func Create(ctx context.Context, mi migplug.MigrateInterface) {
+	if err := CreateErr(ctx, mi); err != nil {
+		debug.Erro("create migrator[%s] error: %s", mi.Name(), err)
+	}
+}
+
+func CreateErr(ctx context.Context, mi migplug.MigrateInterface) error {
 	m := newMigrateTable()
 	err := db.Model(m).Where("migrate_id", "=", mi.Id()).First(ctx)
 	if err != nil {
 		debug.Erro("create migrator error: %s", err)
-		return
+		return err
 	}
 
 	if !m.Empty() {
 		debug.Erro("migrator[%s] is created", mi.Name())
-		return
+		return fmt.Errorf("migrator[%s] is created", mi.Name())
 	}
 
 	m.MigrateID = mi.Id()
@@ -99,7 +116,9 @@ func Create(ctx context.Context, mi migplug.MigrateInterface) {
 	m.UpdateTime = m.CreateTime
 	if err := m.Save(ctx); err != nil {
 		debug.Erro("create migrator[%s]  error: %s", mi.Name(), err)
+		return err
 	}
+	return nil
 }
 
 func check(ctx context.Context) error {
@@ -111,8 +130,7 @@ func check(ctx context.Context) error {
 		return nil
 	}
 
-	return db.Table(ctx, migrateTableName, func(table ksql.TableInterface) {
-		table.Create()
+	return db.Create(ctx, migrateTableName, func(table ksql.TableInterface) {
 		table.AddInt("id").AutoIncrement().Comment("主键").Unsigned()
 		table.AddBigInt("migrate_id").Comment("迁移ID").Unsigned().Default("0")
 		table.AddString("name", 255).Comment("迁移文件").Default("")
